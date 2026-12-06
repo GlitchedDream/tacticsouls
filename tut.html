@@ -3365,6 +3365,9 @@ function proj(x,y,h){const dx=x-C,dy=y-C,c=Math.cos(ang),s=Math.sin(ang);const r
 const rot=(dx,dy)=>{const c=Math.cos(ang),s=Math.sin(ang);return [dx*c-dy*s,dx*s+dy*c];};
 function facing(u){
   let di=u.dir[0],dj=u.dir[1];
+  if(screen==='battle'){const[rx,ry]=rot(di,dj);const px=(rx-ry)*HW,py=(rx+ry)*HH; // the pose always tells the truth about facing
+    if(u.anim||u.fx.lunge)return [py>0.01?'front':'back',px<-0.01];
+    return [py<-0.01?'back':'front',px<-0.01];}
   if(!u.anim&&!u.fx.lunge&&(u===active||screen!=='battle')){
     let t=null,bd=1e9;for(const o of living()){if(o.team===u.team)continue;const d=Math.hypot(o.x-u.x,o.y-u.y);if(d<bd){bd=d;t=o;}}
     if(t){di=t.x-u.x;dj=t.y-u.y;}
@@ -3941,6 +3944,7 @@ function drawBattle(now){
     if(pmoveKeys)layers.push({keys:pmoveKeys,fill:'#2fdc6a',edge:'#d2ffe0',a:0.38+0.08*pulse});
     if(phase==='foe-move'&&pv&&pv.mv)layers.push({keys:pv.mv,fill:'#2fdc6a',edge:'#d2ffe0',a:0.5});
     if(insp){if(insp.mv)layers.push({keys:insp.mv,fill:'#2fdc6a',edge:'#b8ffcf',a:0.32});if(insp.th)layers.push({keys:insp.th,fill:'#ff3b3b',edge:'#ffb4b4',a:0.27});}
+    const fz=facingZones(facingFocus());if(fz)layers.unshift({keys:fz.back,fill:'#ff7a2a',edge:'#ffd2a0',a:0.5+0.12*pulse},{keys:fz.side,fill:'#f0c84a',edge:'#fff3c0',a:0.28});
   }
   for(const it of items){
     if(it.u){drawUnit(it.u,now);continue;}
@@ -4027,8 +4031,15 @@ function drawBattle(now){
   for(let k=pops.length-1;k>=0;k--){const p=pops[k];const f=(now-p.t0)/1000;if(f>=1){pops.splice(k,1);continue;}if(f<0)continue;
     const c=proj(p.x+.5,p.y+.5,p.z);const rise=f<0.25?Math.round(Math.sin(f/0.25*Math.PI)*8):0;
     if(f>0.8)ctx.globalAlpha=1-(f-0.8)/0.2;drawText(p.text,c[0],c[1]-38-rise-Math.round(f*6),p.col,2);ctx.globalAlpha=1;}
+  {const fu=!over&&active&&!active.anim?facingFocus():null;if(fu){const b=tileAt(fu.i-fu.dir[0],fu.j-fu.dir[1]);if(b&&!b.pillar){const c=proj(b.i+.5,b.j+.5,b.h);drawText('BACK',c[0],c[1]-3,'#ffe2c0',1);}}}
   ctx.restore();
 }
+// the fighter you point at or tap (not the one whose turn it is), for the facing grid
+function facingFocus(){if(over||!active||aim||phase==='foe-act')return null;const u=infoPin||(hover&&unitAt(hover.i,hover.j));return u&&!u.ko&&u!==active?u:null;}
+function facingZones(u){if(!u)return null;const back=new Set(),side=new Set();
+  for(let di=-2;di<=2;di++)for(let dj=-2;dj<=2;dj++){if(!di&&!dj)continue;const m=tileAt(u.i+di,u.j+dj);if(!m||m.pillar)continue;
+    const r=relSide(m,u);if(r==='back')back.add(m.i+','+m.j);else if(r==='side')side.add(m.i+','+m.j);}
+  return {back,side};}
 function drawArrow(x,y){
   ctx.fillStyle='#1a1420';ctx.fillRect(x-5,y-8,11,1);ctx.fillRect(x-5,y-7,1,5);ctx.fillRect(x+5,y-7,1,5);ctx.fillRect(x-4,y-2,9,1);ctx.fillRect(x-3,y-1,7,1);ctx.fillRect(x-2,y,5,1);ctx.fillRect(x-1,y+1,3,1);
   ctx.fillStyle='#f0c84a';ctx.fillRect(x-4,y-7,9,5);ctx.fillRect(x-3,y-2,7,1);ctx.fillRect(x-2,y-1,5,1);ctx.fillRect(x-1,y,3,1);ctx.fillStyle='#fff3b0';ctx.fillRect(x-3,y-6,3,1);}
@@ -4952,11 +4963,20 @@ const tFoeTurn=()=>screen==='battle'&&!!active&&active.team==='foe'&&!over;
 const tAlly=c=>units.find(u=>u.team==='ally'&&u.cls===c);
 const tFoe=tag=>units.find(u=>u.team==='foe'&&u.tag===tag);
 const tActs=(d,c)=>d&&d.att&&d.att.team==='ally'&&(!c||d.att.cls===c);
-const tSpecial=d=>d&&d.ab&&d.att&&!PRIMARY[d.att.cls].includes(d.ab.id);
 // terrain for a lesson: fn(i,j) gives {h,t,prop}; a prop blocks the tile
 function tutMap(fn,seed){map.length=0;const R=seeded(seed||4242);
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const o=fn(i,j)||{};const m={i,j,h:o.h==null?1:o.h,t:o.t||'grass',pillar:!!o.prop,prop:o.prop||null};addDots(m,R);map.push(m);}}
 const tEdge=(i,j)=>i===0||j===0||i===N-1||j===N-1;
+const tAbId=ab=>ab&&(ab.id||Object.keys(ABIL).find(k=>ABIL[k]===ab));
+const tIsSpecial=(u,ab)=>!!u&&!PRIMARY[u.cls].includes(tAbId(ab));
+const tCheb=(a,b)=>Math.max(Math.abs(a.i-b.i),Math.abs(a.j-b.j));
+// a foe this fighter could hit with its special move this turn (moving first if needed)
+const tSpReady=()=>[...planCache.values()].some(c=>c.R&&c.R.ab.kind!=='heal'&&c.R.ab.kind!=='support');
+const tSpName=()=>active?specialIds(active).map(id=>ABIL[id].name).filter((n,k,a)=>a.indexOf(n)===k).join(' or '):'';
+// can the active fighter reach the dummy's back tile and strike from it this turn?
+function tBackOpen(){const u=active,g=tFoe('guard');if(!u||!g||g.ko||u.acted)return false;const ab=ABIL[PRIMARY[u.cls][0]],gm=tileAt(g.i,g.j);
+  const ok=v=>tCheb(v,g)===1&&relSide(v,g)==='back'&&canHit(u,v,ab,gm);
+  if(u.moved||u.pinnedNow)return ok({i:u.i,j:u.j});return [...reach(u).values()].some(ok);}
 const TUT_LESSONS=[
  {name:'First Steps',goal:'Learn to move and attack. Beat the Training Dummy.',
   done:'You can move, attack, and read the turn order. Nice work!',
@@ -4964,38 +4984,56 @@ const TUT_LESSONS=[
   allies:[{cls:'Hoplite',at:[6,9],cap:true}],
   foes:[{cls:'Hoplite',at:[6,2],tag:'dummy',dummy:true,hp:12,name:'Training Dummy'}],
   steps:()=>[
-   {id:'hello',ok:true,when:tMine,text:()=>`${tAlly('Hoplite').name} the Hoplite goes first. Fighters take turns. Each turn you can MOVE once and ACT once.`},
-   {id:'move',when:()=>tMine()&&!active.moved,mark:{tile:[6,5]},on:t=>t==='move',
-    text:tP('Green tiles show where you can walk. Click the glowing tile.','Green tiles show where you can walk. Tap the glowing tile, then Move here.')},
+   {id:'hello',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:tMine,text:()=>`${tAlly('Hoplite').name} the Hoplite goes first. Fighters take turns. Each turn you can MOVE once and ACT once.`},
+   {id:'move',must:true,when:()=>tMine()&&!active.moved,mark:{tile:[6,5]},on:t=>t==='move',allowMove:()=>true,
+    text:tP('Green tiles show where you can walk. Click the glowing tile.','Green tiles show where you can walk. Tap the glowing tile, then Move here.'),
+    nope:tP('First, walk! Click a green tile.','First, walk! Tap a green tile, then Move here.')},
    {id:'dummy',when:tFoeTurn,on:t=>t==='turn'&&active.team==='ally',text:'The dummy’s turn. It just stands there. Real foes fight back!'},
-   {id:'order',ok:true,when:tMine,mark:{el:'#bBar'},text:'The bar at the bottom shows who goes next. Fast fighters get more turns.'},
-   {id:'attack',when:()=>tMine()&&!active.acted,mark:{unit:()=>tFoe('dummy')},on:(t,d)=>t==='act'&&tActs(d),
+   {id:'order',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:tMine,mark:{el:'#bBar'},text:'The bar at the bottom shows who goes next. Fast fighters get more turns.'},
+   {id:'attack',must:true,when:()=>tMine()&&!active.acted,mark:{unit:()=>tFoe('dummy')},on:(t,d)=>t==='act'&&tActs(d),allowPlan:()=>true,allowMove:()=>true,
     text:tP('Red means a foe you can reach. Click the dummy to walk over and strike in one go.','Red means a foe you can reach. Tap the dummy, then Attack. You walk over and strike in one go.'),
+    nope:tP('Attack the dummy first! Click it.','Attack the dummy first! Tap it, then Attack.'),
     after:()=>'Great hit! The number shows your damage.'},
    {id:'finish',when:()=>tMine()&&!active.acted,mark:{unit:()=>tFoe('dummy')},text:'Keep hitting until the dummy runs out of HP.'}
   ]},
- {name:'Sides and High Ground',goal:'Learn to turn the board, check fighters, and hit where it hurts. Beat 2 cultists.',
-  done:'Side and back hits do more damage, high ground helps archers, and you can turn and zoom the board.',
+ {name:'Sides and High Ground',goal:'Learn to zoom and turn the board, find a foe’s back, and use high ground. Beat the dummy and 2 cultists.',
+  done:'Back hits do the most damage, side hits do more, high ground helps archers, and you can zoom and turn the board.',
   build(){tutMap((i,j)=>{if(i>=3&&i<=4&&j>=7&&j<=8)return {h:3,t:'rock'};if(i>=2&&i<=5&&j>=6&&j<=9)return {h:2,t:'grass'};
     if([[9,9],[1,2],[10,6],[2,11]].some(([a,b])=>a===i&&b===j))return {prop:'tree'};return {t:(i*7+j*3)%9===0?'dirt':'grass'};},22);},
   allies:[{cls:'Hoplite',at:[7,8],cap:true},{cls:'Hunter',at:[4,8]}],
-  foes:[{cls:'Hoplite',at:[6,4],tag:'shield',hpMul:0.75,dmgMul:0.35},{cls:'Hunter',at:[9,3],tag:'bow',hpMul:0.7,dmgMul:0.35}],
+  foes:[{cls:'Hoplite',at:[7,5],tag:'guard',dummy:true,hp:16,name:'Training Dummy',dir:[0,-1]},
+        {cls:'Hoplite',at:[5,2],tag:'shield',hpMul:0.75,dmgMul:0.35},{cls:'Hunter',at:[9,2],tag:'bow',hpMul:0.7,dmgMul:0.35}],
   steps:()=>[
-   {id:'cam',ok:true,when:tMine,mark:{el:['#rotL','#rotR','#zoomIn','#zoomOut']},on:t=>t==='cam',
-    text:tP('Turn the board with the arrows at the top. Zoom with + and −. Q, E and the mouse wheel turn it too.','Turn the board with the arrows at the top. Zoom with + and −. Try it!'),
-    after:t=>t==='cam'?'Nice! Turn the board when you can’t see someone.':''},
-   {id:'look',ok:true,when:tMine,on:(t,d)=>t==='info'&&d.u!==active,
-    text:tP('Point at any fighter to see their HP and stats.','Tap any fighter to see their HP and stats.')},
-   {id:'angles',when:()=>tMine()&&active.cls==='Hoplite'&&!active.acted,mark:{unit:()=>tFoe('shield')},on:(t,d)=>t==='act'&&tActs(d,'Hoplite'),
-    text:tP('Hit foes from the side for more damage, or from behind for the most. Move your mouse around the cultist to pick a side, then click.',
-            'Hit foes from the side for more damage, or from behind for the most. Tap the cultist, then Attack. The game picks the best spot.'),
-    after:(t,d)=>d.rel==='back'?'From behind! +50% damage.':d.rel==='side'?'From the side! +25% damage.':'That hit his front. Try to get around him next time.'},
-   {id:'high',when:()=>tMine()&&active.cls==='Hunter'&&!active.acted,mark:{unit:()=>{const s=tFoe('shield');return s&&!s.ko?s:tFoe('bow');}},on:(t,d)=>t==='act'&&tActs(d,'Hunter'),
-    text:tP('Archers on high ground shoot 1 tile farther. Bows can’t hit a foe right beside you. Click a cultist to shoot.',
-            'Archers on high ground shoot 1 tile farther. Bows can’t hit a foe right beside you. Tap a cultist, then Attack.')},
-   {id:'endturn',when:()=>tMine()&&active.acted&&!active.moved&&!busy,mark:{el:'#cmds button[data-act="end"]'},on:t=>t==='endturn'||t==='move',
+   {id:'zin',must:true,when:tMine,mark:{el:'#zoomIn'},on:(t,d)=>t==='zoom'&&d.d>0,
+    text:tP('Click + at the top to zoom in.','Tap + at the top to zoom in.'),nope:tP('Zoom in first! Click + at the top.','Zoom in first! Tap + at the top.'),
+    after:()=>'Zoomed in! When zoomed, drag the board to look around.'},
+   {id:'zout',must:true,when:tMine,mark:{el:'#zoomOut'},on:(t,d)=>t==='zoom'&&d.d<0,
+    text:tP('Now click − to zoom back out.','Now tap − to zoom back out.'),nope:tP('Zoom back out first! Click −.','Zoom back out first! Tap −.')},
+   {id:'rot',must:true,when:tMine,mark:{el:['#rotL','#rotR']},on:t=>t==='rot',
+    text:tP('Click an arrow button at the top to turn the board. The Q and E keys and your mouse wheel turn it too.','Tap an arrow button at the top to turn the board.'),
+    nope:tP('Turn the board first! Click an arrow at the top.','Turn the board first! Tap an arrow at the top.'),
+    after:()=>'Nice! Turn the board any time you can’t see someone.'},
+   {id:'look',must:true,when:tMine,mark:{unit:()=>tFoe('guard')},on:(t,d)=>t==='info'&&d.u&&d.u.tag==='guard',
+    text:tP('Point your mouse at the Training Dummy to check it out.','Tap the Training Dummy to check it out.'),
+    nope:tP('Just look for now. Point at the dummy.','Just look for now. Tap the dummy.'),
+    after:()=>{if(isTouch())setTimeout(hideActPick,0);return '';}},
+   {id:'grid',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:()=>tMine()&&!active.acted,
+    text:tP('See the colored tiles around him? ORANGE is his BACK. Hits from there do +50% and never miss. YELLOW is his SIDE, +25%. Point at any fighter to see this.',
+            'See the colored tiles around him? ORANGE is his BACK. Hits from there do +50% and never miss. YELLOW is his SIDE, +25%. Tap any fighter to see this.')},
+   {id:'back',must:true,when:()=>tMine()&&active.cls==='Hoplite'&&tBackOpen(),mark:{unit:()=>tFoe('guard')},on:(t,d)=>t==='act'&&tActs(d,'Hoplite')&&d.rel==='back',
+    allowMove:m=>{const g=tFoe('guard');return !!g&&tCheb(m,g)===1&&relSide(m,g)==='back';},
+    allowPlan:p=>{const g=tFoe('guard'),o=unitAt(p.m.i,p.m.j);if(!g||o!==g)return false;return relSide(p.spot||p.from,g)==='back';},
+    text:tP('He is facing away. Hit him in the BACK! Click the orange tile behind him to walk there, then click him.','He is facing away. Hit him in the BACK! Tap him, then Attack. The game walks you to his back.'),
+    nope:tP('That’s not his back! Walk to the orange BACK tile first, then click him.','That’s not his back! Tap the orange BACK tile, then tap him.'),
+    after:()=>'From behind! +50% damage, and it never misses.'},
+   {id:'high',must:true,when:()=>tMine()&&active.cls==='Hunter'&&!active.acted,mark:{unit:()=>{const g=tFoe('guard');return g&&!g.ko?g:tFoe('shield');}},on:(t,d)=>t==='act'&&tActs(d,'Hunter'),
+    allowPlan:()=>true,allowMove:()=>true,
+    text:tP('Archers on high ground shoot 1 tile farther. Bows can’t hit a foe right beside you. Click a foe to shoot.',
+            'Archers on high ground shoot 1 tile farther. Bows can’t hit a foe right beside you. Tap a foe, then Attack.'),
+    nope:tP('Take a shot first! Click a foe.','Take a shot first! Tap a foe, then Attack.')},
+   {id:'endturn',must:true,endOk:true,when:()=>tMine()&&active.acted&&!active.moved&&!busy,mark:{el:'#cmds button[data-act="end"]'},on:t=>t==='endturn'||t==='move',allowMove:()=>true,
     text:tP('You can still move, or press End Turn (T) when you’re done.','You can still move, or tap End Turn when you’re done.')},
-   {id:'fight',when:tMine,text:'Foes fight back now, but no one falls in training. Beat both cultists!'}
+   {id:'fight',when:tMine,text:'Foes fight back now, but no one falls in training. Beat the dummy and both cultists!'}
   ]},
  {name:'Special Moves',goal:'Learn to use MP and special moves. Beat 3 cultists with your whole squad.',
   done:'You know how to move, attack, flank, and use special moves. The Ember Oath is waiting. If you ever want every detail, the full Guide has it all.',
@@ -5004,20 +5042,16 @@ const TUT_LESSONS=[
   allies:[{cls:'Hoplite',at:[6,8],cap:true},{cls:'Hunter',at:[4,8]},{cls:'Oracle',at:[5,9]}],
   fullMP:true,
   foes:[{cls:'Hoplite',at:[6,4],tag:'a',hpMul:0.7,dmgMul:0.35},{cls:'Hunter',at:[7,3],tag:'b',hpMul:0.7,dmgMul:0.35},{cls:'Oracle',at:[8,4],tag:'c',hpMul:0.75,dmgMul:0.35}],
-  steps:()=>[
-   {id:'mp',ok:true,when:tMine,mark:{el:'#cmds .mp'},text:'Special moves cost MP. Fighters get 1 MP back each turn. You start this fight full.'},
-   {id:'sp_Hoplite',ok:true,when:()=>tMine()&&active.cls==='Hoplite'&&!active.acted,on:(t,d)=>t==='act'&&tActs(d,'Hoplite'),
-    text:()=>{const w=active.abil.includes('ward');return (isTouch()?'Tap a foe, then pick your special. ':'Right click a foe for your special. ')+
-      'Shield Bash (2 MP) hits and shoves them back a tile.'+(w?' Safety Shield (2 MP) takes hits for a friend. Gold tiles are friends.':'');}},
-   {id:'sp_Hunter',ok:true,when:()=>tMine()&&active.cls==='Hunter'&&!active.acted,on:(t,d)=>t==='act'&&tActs(d,'Hunter'),
-    text:tP('Right click a foe for your special. Pinning Shot (2 MP) stops the foe from moving next turn.',
-            'Tap a foe, then pick your special. Pinning Shot (2 MP) stops the foe from moving next turn.')},
-   {id:'sp_Oracle',ok:true,when:()=>tMine()&&active.cls==='Oracle'&&!active.acted,on:(t,d)=>t==='act'&&tActs(d,'Oracle'),
-    text:()=>active.abil.includes('fire')
-      ?(isTouch()?'Tap a foe or tile, then Fire (4 MP). ':'Right click a foe or tile for Fire (4 MP). ')+'It burns a 3x3 area, friends too, so aim away from your squad!'
-      :(isTouch()?'Tap a foe, then Fire (4 MP). ':'Right click a foe for Fire (4 MP). ')+'It hits one foe and keeps it burning for a few turns.'},
-   {id:'win',when:tMine,text:'Use attacks and specials any way you like. Knock out every cultist to win!'}
-  ]}
+  steps:()=>{const sp=(cls,what)=>({id:'sp_'+cls,must:true,when:()=>tMine()&&active.cls===cls&&!active.acted&&tSpReady(),on:(t,d)=>t==='act'&&tActs(d,cls)&&tIsSpecial(d.att,d.ab),
+      allowPlan:p=>tIsSpecial(active,p.ab),
+      text:()=>(isTouch()?`A foe is in range! Tap a foe, then pick ${tSpName()}, not Attack. `:`A foe is in range! Right click a foe to use ${tSpName()}. `)+what(),
+      nope:()=>isTouch()?`Use your special this time! Tap a foe, then pick ${tSpName()}.`:`Use your special this time! Right click a foe.`});
+   return [
+   {id:'mp',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:tMine,mark:{el:'#cmds .mp'},text:'Special moves cost MP. Fighters get 1 MP back each turn. You start this fight full.'},
+   sp('Hoplite',()=>'Shield Bash (2 MP) hits and shoves them back a tile.'+(active.abil.includes('ward')?' Safety Shield (2 MP) takes hits for a friend. Gold tiles are friends.':'')),
+   sp('Hunter',()=>'Pinning Shot (2 MP) stops the foe from moving next turn.'),
+   sp('Oracle',()=>active.abil.includes('fire')?'Fire (4 MP) burns a 3x3 area, friends too, so aim away from your squad!'+(isTouch()?'':' You can right click an empty tile too.'):'Fire (4 MP) hits one foe and keeps it burning for a few turns.'),
+   {id:'win',when:tMine,text:'Use attacks and specials any way you like. Knock out every cultist to win!'}];}}
 ];
 // shown in every lesson whenever a ranged move needs a spot to shoot from
 const TUT_AIM={id:'aim',prio:true,repeat:true,when:()=>!!aim&&tMine(),
@@ -5089,6 +5123,11 @@ function tutRefresh(){
   const top=$('bTop').getBoundingClientRect().bottom+8;box.style.setProperty('--tutTop',Math.round(top)+'px');
   tutRingsFor(s&&s.mark&&s.mark.el);
 }
+// the step that is waiting on the player right now (ignoring the aim helper), for blocking other actions
+function tutStep(){if(!TUT||!TUT.live)return null;return TUT.steps.find(x=>!x.prio&&!x.done&&(!x.when||x.when()))||null;}
+function tutBlocked(kind,arg){const s=tutStep();if(!s||!s.must||!tMine())return false;
+  if(kind==='end'?s.endOk:kind==='plan'?(s.allowPlan&&s.allowPlan(arg)):(s.allowMove&&s.allowMove(arg)))return false;
+  tutNote(tTxt(s.nope)||'Do this step first!');if(typeof sfx==='function')sfx('miss');return true;}
 function tutEvent(type,d){if(!TUT||!TUT.live)return;d=d||{};
   for(const s of TUT.steps){if(s.done)continue;if(!(s.shown||(!s.when||s.when())))continue;
     const hit=(s.on&&s.on(type,d))||(s.ok&&(type==='act'||type==='move'));
@@ -5115,7 +5154,7 @@ function tutInitUnits(){const L=TUT.L;units.length=0;L.build();const used=new Se
     const u=makeUnit({...m,src:undefined,name,lv:1,team:'ally',captain:!!a.cap,i:a.at[0],j:a.at[1]},k++);if(L.fullMP)u.mp=u.maxmp;units.push(u);}
   for(const f of L.foes){const name=f.name||rollName(f.cls,used);used.add(name);
     const u=makeUnit({cls:f.cls,name,passive:PASSIVES[f.cls][0].id,lv:1,hpMul:f.hpMul,dmgMul:f.dmgMul,team:'foe',i:f.at[0],j:f.at[1]},k++);
-    if(f.hp){u.hp=u.maxhp=f.hp;}u.dummy=!!f.dummy;u.tag=f.tag;units.push(u);}}
+    if(f.hp){u.hp=u.maxhp=f.hp;}u.dummy=!!f.dummy;u.tag=f.tag;if(f.dir){u.dir=f.dir.slice();u.fixedDir=true;}units.push(u);}}
 function tutLessonOver(won){TUT.live=false;tutRefresh();const k=TUT.k,last=k===TUT_LESSONS.length-1;
   if(!won){tutCard('Training · Lesson '+(k+1),'Try again','That one got away. Give it another go!','',[{label:'Retry',go:true,fn:()=>startBattle()},{label:'Skip training',fn:()=>tutExit(true)}]);return;}
   if(last){tutCard('Training complete',"You're ready!",TUT.L.done,'',[{label:TUT.first?'Begin the Story':'Back to the Story',go:true,fn:()=>tutExit(false)},{label:'Replay lesson',fn:()=>tutLesson(k)}]);return;}
@@ -5132,9 +5171,13 @@ const _tStartBattle=startBattle;startBattle=function(){
   _tStartBattle();if(TUT)$('bEyebrow').textContent='Training · Lesson '+(TUT.k+1)+' of '+TUT_LESSONS.length;};
 const _tStartTurn=startTurn;startTurn=function(){_tStartTurn();if(TUT)tutEvent('turn');};
 const _tFoeTurn=foeTurn;foeTurn=function(){if(TUT&&active&&active.dummy){popup(active,'...','#c8c0d4');later(endTurn,900);return;}return _tFoeTurn();};
-const _tDoMove=doMove;doMove=function(m){const ok=TUT&&m&&interactive()&&pmoveKeys&&pmoveKeys.has(m.i+','+m.j);_tDoMove(m);if(ok)tutEvent('move');};
+const _tDoMove=doMove;doMove=function(m){const ok=TUT&&m&&interactive()&&pmoveKeys&&pmoveKeys.has(m.i+','+m.j);if(ok&&tutBlocked('move',m)){hideActPick();return;}_tDoMove(m);if(ok)tutEvent('move');};
+const _tExec=execPlan;execPlan=function(p,picked){if(TUT&&p&&interactive()&&tutBlocked('plan',p)){hideActPick();return;}return _tExec(p,picked);};
+// dummies that hold their facing, so a back hit can be practiced
+const _tFaceT=faceToward;faceToward=function(u,t){if(u&&u.fixedDir)return;return _tFaceT(u,t);};
+const _tFaceN=faceNearest;faceNearest=function(u){if(u&&u.fixedDir)return;return _tFaceN(u);};
 const _tPerform=perform;perform=function(att,ab,m,done){let d=null;
-  if(TUT&&att.team==='ally'){const o=unitAt(m.i,m.j);d={att,ab:{...ab,id:Object.keys(ABIL).find(k=>ABIL[k]===ab)},rel:o&&o.team!==att.team&&ab.kind==='phys'?relSide({i:att.i,j:att.j},o):null};}
+  if(TUT&&att.team==='ally'){const o=unitAt(m.i,m.j);d={att,ab:{...ab,id:tAbId(ab)},rel:o&&o.team!==att.team&&ab.kind==='phys'?relSide({i:att.i,j:att.j},o):null};}
   return _tPerform(att,ab,m,(...a)=>{if(d&&TUT){if(ab.step){const o=unitAt(m.i,m.j);if(o)d.rel='back';}tutEvent('act',d);}return done(...a);});};
 // training dummies never dodge; in training nobody on your side can fall
 const _tCalc=calc;calc=function(att,from,def,ab){const r=_tCalc(att,from,def,ab);if(TUT&&def&&def.dummy&&r&&r.hit!=null)r.hit=100;return r;};
@@ -5149,12 +5192,12 @@ const _tRenderInfo=renderInfo;renderInfo=function(){_tRenderInfo();if(!TUT||!TUT
 const _tShowResults=showResults;showResults=function(won){if(TUT)return tutLessonOver(won);return _tShowResults(won);};
 const _tSrvStart=srvStartBattle;srvStartBattle=function(){if(TUT)return null;return _tSrvStart.apply(this,arguments);};
 const _tWant=wantTrack;wantTrack=function(){if(TUT&&screen==='battle'&&!INTRO)return TRACKS.march;return _tWant();};
-const _tZoom=zoomStep;zoomStep=function(d){_tZoom(d);if(TUT)tutEvent('cam');};
-for(const id of ['rotL','rotR'])$(id).addEventListener('click',()=>{if(TUT)tutEvent('cam');});
-cv.addEventListener('wheel',()=>{if(TUT)tutEvent('cam');},{passive:true});
+const _tZoom=zoomStep;zoomStep=function(d){const z0=zoomI;_tZoom(d);if(TUT&&zoomI!==z0)tutEvent('zoom',{d});};
+for(const id of ['rotL','rotR'])$(id).addEventListener('click',()=>{if(TUT)tutEvent('rot');});
+cv.addEventListener('wheel',()=>{if(TUT)setTimeout(()=>tutEvent('rot'),250);},{passive:true});
 window.addEventListener('keydown',e=>{if(!TUT||screen!=='battle')return;const k=e.key.toLowerCase();
-  if(k==='q'||k==='e')setTimeout(()=>tutEvent('cam'),0);else if(k==='t'&&interactive())tutEvent('endturn');},true);
-document.addEventListener('click',e=>{if(TUT&&e.target.closest&&e.target.closest('#cmds button[data-act="end"]')&&interactive())tutEvent('endturn');},true);
+  if(k==='q'||k==='e')setTimeout(()=>tutEvent('rot'),0);else if(k==='t'&&interactive()){if(tutBlocked('end')){e.stopImmediatePropagation();e.preventDefault();return;}tutEvent('endturn');}},true);
+document.addEventListener('click',e=>{if(TUT&&e.target.closest&&e.target.closest('#cmds button[data-act="end"]')&&interactive()){if(tutBlocked('end')){e.stopPropagation();e.preventDefault();return;}tutEvent('endturn');}},true);
 // leaving a lesson from the pause menu counts as skipping training
 const _tOpenMenu=openMenu;openMenu=function(){if(TUT)tutClose();return _tOpenMenu.apply(this,arguments);};
 // a brand-new warband meets training right after the story opening, before Story battle 1
