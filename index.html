@@ -3364,6 +3364,9 @@ function proj(x,y,h){const dx=x-C,dy=y-C,c=Math.cos(ang),s=Math.sin(ang);const r
 const rot=(dx,dy)=>{const c=Math.cos(ang),s=Math.sin(ang);return [dx*c-dy*s,dx*s+dy*c];};
 function facing(u){
   let di=u.dir[0],dj=u.dir[1];
+  if(screen==='battle'){const[rx,ry]=rot(di,dj);const px=(rx-ry)*HW,py=(rx+ry)*HH; // the pose always tells the truth about facing
+    if(u.anim||u.fx.lunge)return [py>0.01?'front':'back',px<-0.01];
+    return [py<-0.01?'back':'front',px<-0.01];}
   if(!u.anim&&!u.fx.lunge&&(u===active||screen!=='battle')){
     let t=null,bd=1e9;for(const o of living()){if(o.team===u.team)continue;const d=Math.hypot(o.x-u.x,o.y-u.y);if(d<bd){bd=d;t=o;}}
     if(t){di=t.x-u.x;dj=t.y-u.y;}
@@ -3940,6 +3943,7 @@ function drawBattle(now){
     if(pmoveKeys)layers.push({keys:pmoveKeys,fill:'#2fdc6a',edge:'#d2ffe0',a:0.38+0.08*pulse});
     if(phase==='foe-move'&&pv&&pv.mv)layers.push({keys:pv.mv,fill:'#2fdc6a',edge:'#d2ffe0',a:0.5});
     if(insp){if(insp.mv)layers.push({keys:insp.mv,fill:'#2fdc6a',edge:'#b8ffcf',a:0.32});if(insp.th)layers.push({keys:insp.th,fill:'#ff3b3b',edge:'#ffb4b4',a:0.27});}
+    const fz=facingZones(facingFocus());if(fz)layers.unshift({keys:fz.back,fill:'#ff7a2a',edge:'#ffd2a0',a:0.5+0.12*pulse},{keys:fz.side,fill:'#f0c84a',edge:'#fff3c0',a:0.28});
   }
   for(const it of items){
     if(it.u){drawUnit(it.u,now);continue;}
@@ -4026,8 +4030,15 @@ function drawBattle(now){
   for(let k=pops.length-1;k>=0;k--){const p=pops[k];const f=(now-p.t0)/1000;if(f>=1){pops.splice(k,1);continue;}if(f<0)continue;
     const c=proj(p.x+.5,p.y+.5,p.z);const rise=f<0.25?Math.round(Math.sin(f/0.25*Math.PI)*8):0;
     if(f>0.8)ctx.globalAlpha=1-(f-0.8)/0.2;drawText(p.text,c[0],c[1]-38-rise-Math.round(f*6),p.col,2);ctx.globalAlpha=1;}
+  {const fu=!over&&active&&!active.anim?facingFocus():null;if(fu){const b=tileAt(fu.i-fu.dir[0],fu.j-fu.dir[1]);if(b&&!b.pillar){const c=proj(b.i+.5,b.j+.5,b.h);drawText('BACK',c[0],c[1]-3,'#ffe2c0',1);}}}
   ctx.restore();
 }
+// the fighter you point at or tap (not the one whose turn it is), for the facing grid
+function facingFocus(){if(over||!active||aim||phase==='foe-act')return null;const u=infoPin||(hover&&unitAt(hover.i,hover.j));return u&&!u.ko&&u!==active?u:null;}
+function facingZones(u){if(!u)return null;const back=new Set(),side=new Set();
+  for(let di=-2;di<=2;di++)for(let dj=-2;dj<=2;dj++){if(!di&&!dj)continue;const m=tileAt(u.i+di,u.j+dj);if(!m||m.pillar)continue;
+    const r=relSide(m,u);if(r==='back')back.add(m.i+','+m.j);else if(r==='side')side.add(m.i+','+m.j);}
+  return {back,side};}
 function drawArrow(x,y){
   ctx.fillStyle='#1a1420';ctx.fillRect(x-5,y-8,11,1);ctx.fillRect(x-5,y-7,1,5);ctx.fillRect(x+5,y-7,1,5);ctx.fillRect(x-4,y-2,9,1);ctx.fillRect(x-3,y-1,7,1);ctx.fillRect(x-2,y,5,1);ctx.fillRect(x-1,y+1,3,1);
   ctx.fillStyle='#f0c84a';ctx.fillRect(x-4,y-7,9,5);ctx.fillRect(x-3,y-2,7,1);ctx.fillRect(x-2,y-1,5,1);ctx.fillRect(x-1,y,3,1);ctx.fillStyle='#fff3b0';ctx.fillRect(x-3,y-6,3,1);}
@@ -4940,6 +4951,277 @@ function renderAccount(){const box=$('pfAcct'),note=$('pfAcctNote');if(!box)retu
   else if(GUEST){box.innerHTML='<button type="button" id="pfSignIn">Sign in with X</button>';note.textContent='You are playing as a guest, so nothing is saved.';$('pfSignIn').onclick=()=>{if(sb)xSignIn();};}
   else{box.innerHTML=sb?'<button type="button" id="pfSignIn">Sign in with X</button>':'';note.textContent='Your profile saves in this browser. Sign in with X to save it to an account.';if($('pfSignIn'))$('pfSignIn').onclick=()=>xSignIn();}}
 renderAccount();
+// ===================== TRAINING: the starter tutorial =====================
+// Three short lessons a brand-new warband plays once, right after the story opening and before Story battle 1.
+// Tips match the device: mouse words on PC, tap words on phones. Nobody can fall in training, and nothing here
+// gives XP, Obols or server results. Replay any time from the Training button on the Story map.
+const tP=(pc,touch)=>({pc,touch});
+const tTxt=x=>typeof x==='function'?tTxt(x()):(x&&typeof x==='object'&&'pc' in x)?(isTouch()?x.touch:x.pc):(x||'');
+const tMine=()=>screen==='battle'&&!!active&&active.team==='ally'&&!over&&!dlg;
+const tFoeTurn=()=>screen==='battle'&&!!active&&active.team==='foe'&&!over;
+const tAlly=c=>units.find(u=>u.team==='ally'&&u.cls===c);
+const tFoe=tag=>units.find(u=>u.team==='foe'&&u.tag===tag);
+const tActs=(d,c)=>d&&d.att&&d.att.team==='ally'&&(!c||d.att.cls===c);
+// terrain for a lesson: fn(i,j) gives {h,t,prop}; a prop blocks the tile
+function tutMap(fn,seed){map.length=0;const R=seeded(seed||4242);
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const o=fn(i,j)||{};const m={i,j,h:o.h==null?1:o.h,t:o.t||'grass',pillar:!!o.prop,prop:o.prop||null};addDots(m,R);map.push(m);}}
+const tEdge=(i,j)=>i===0||j===0||i===N-1||j===N-1;
+const tAbId=ab=>ab&&(ab.id||Object.keys(ABIL).find(k=>ABIL[k]===ab));
+const tIsSpecial=(u,ab)=>!!u&&!PRIMARY[u.cls].includes(tAbId(ab));
+const tCheb=(a,b)=>Math.max(Math.abs(a.i-b.i),Math.abs(a.j-b.j));
+// a foe this fighter could hit with its special move this turn (moving first if needed)
+const tSpReady=()=>[...planCache.values()].some(c=>c.R&&c.R.ab.kind!=='heal'&&c.R.ab.kind!=='support');
+const tSpName=()=>active?specialIds(active).map(id=>ABIL[id].name).filter((n,k,a)=>a.indexOf(n)===k).join(' or '):'';
+// can the active fighter reach the dummy's back tile and strike from it this turn?
+function tBackOpen(){const u=active,g=tFoe('guard');if(!u||!g||g.ko||u.acted)return false;const ab=ABIL[PRIMARY[u.cls][0]],gm=tileAt(g.i,g.j);
+  const ok=v=>tCheb(v,g)===1&&relSide(v,g)==='back'&&canHit(u,v,ab,gm);
+  if(u.moved||u.pinnedNow)return ok({i:u.i,j:u.j});return [...reach(u).values()].some(ok);}
+const TUT_LESSONS=[
+ {name:'First Steps',goal:'Learn to move and attack. Beat the Training Dummy.',
+  done:'You can move, attack, and read the turn order. Nice work!',
+  build(){tutMap((i,j)=>{if(tEdge(i,j))return {h:2,t:'stone'};if([[2,3],[9,8],[2,8],[9,3]].some(([a,b])=>a===i&&b===j))return {prop:'tree'};return {t:i===6?'dirt':'grass'};},11);},
+  allies:[{cls:'Hoplite',at:[6,9],cap:true}],
+  foes:[{cls:'Hoplite',at:[6,2],tag:'dummy',dummy:true,hp:12,name:'Training Dummy'}],
+  steps:()=>[
+   {id:'hello',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:tMine,text:()=>`${tAlly('Hoplite').name} the Hoplite goes first. Fighters take turns. Each turn you can MOVE once and ACT once.`},
+   {id:'move',must:true,when:()=>tMine()&&!active.moved,mark:{tile:[6,5]},on:t=>t==='move',allowMove:()=>true,
+    text:tP('Green tiles show where you can walk. Click the glowing tile.','Green tiles show where you can walk. Tap the glowing tile, then Move here.'),
+    nope:tP('First, walk! Click a green tile.','First, walk! Tap a green tile, then Move here.')},
+   {id:'dummy',when:tFoeTurn,on:t=>t==='turn'&&active.team==='ally',text:'The dummy’s turn. It just stands there. Real foes fight back!'},
+   {id:'order',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:tMine,mark:{el:'#bBar'},text:'The bar at the bottom shows who goes next. Fast fighters get more turns.'},
+   {id:'attack',must:true,when:()=>tMine()&&!active.acted,mark:{unit:()=>tFoe('dummy')},on:(t,d)=>t==='act'&&tActs(d),allowPlan:()=>true,allowMove:()=>true,
+    text:tP('Red means a foe you can reach. Click the dummy to walk over and strike in one go.','Red means a foe you can reach. Tap the dummy, then Attack. You walk over and strike in one go.'),
+    nope:tP('Attack the dummy first! Click it.','Attack the dummy first! Tap it, then Attack.'),
+    after:()=>'Great hit! The number shows your damage.'},
+   {id:'finish',when:()=>tMine()&&!active.acted,mark:{unit:()=>tFoe('dummy')},text:'Keep hitting until the dummy runs out of HP.'}
+  ]},
+ {name:'Sides and High Ground',goal:'Learn to zoom and turn the board, find a foe’s back, and use high ground. Beat the dummy and 2 cultists.',
+  done:'Back hits do the most damage, side hits do more, high ground helps archers, and you can zoom and turn the board.',
+  build(){tutMap((i,j)=>{if(i>=3&&i<=4&&j>=7&&j<=8)return {h:3,t:'rock'};if(i>=2&&i<=5&&j>=6&&j<=9)return {h:2,t:'grass'};
+    if([[9,9],[1,2],[10,6],[2,11]].some(([a,b])=>a===i&&b===j))return {prop:'tree'};return {t:(i*7+j*3)%9===0?'dirt':'grass'};},22);},
+  allies:[{cls:'Hoplite',at:[7,8],cap:true},{cls:'Hunter',at:[4,8]}],
+  foes:[{cls:'Hoplite',at:[7,5],tag:'guard',dummy:true,hp:16,name:'Training Dummy',dir:[0,-1]},
+        {cls:'Hoplite',at:[5,2],tag:'shield',hpMul:0.75,dmgMul:0.35},{cls:'Hunter',at:[9,2],tag:'bow',hpMul:0.7,dmgMul:0.35}],
+  steps:()=>[
+   {id:'zin',must:true,when:tMine,mark:{el:'#zoomIn'},on:(t,d)=>t==='zoom'&&d.d>0,
+    text:tP('Click + at the top to zoom in.','Tap + at the top to zoom in.'),nope:tP('Zoom in first! Click + at the top.','Zoom in first! Tap + at the top.'),
+    after:()=>'Zoomed in! When zoomed, drag the board to look around.'},
+   {id:'zout',must:true,when:tMine,mark:{el:'#zoomOut'},on:(t,d)=>t==='zoom'&&d.d<0,
+    text:tP('Now click − to zoom back out.','Now tap − to zoom back out.'),nope:tP('Zoom back out first! Click −.','Zoom back out first! Tap −.')},
+   {id:'rot',must:true,when:tMine,mark:{el:['#rotL','#rotR']},on:t=>t==='rot',
+    text:tP('Click an arrow button at the top to turn the board. The Q and E keys and your mouse wheel turn it too.','Tap an arrow button at the top to turn the board.'),
+    nope:tP('Turn the board first! Click an arrow at the top.','Turn the board first! Tap an arrow at the top.'),
+    after:()=>'Nice! Turn the board any time you can’t see someone.'},
+   {id:'look',must:true,when:tMine,mark:{unit:()=>tFoe('guard')},on:(t,d)=>t==='info'&&d.u&&d.u.tag==='guard',
+    text:tP('Point your mouse at the Training Dummy to check it out.','Tap the Training Dummy to check it out.'),
+    nope:tP('Just look for now. Point at the dummy.','Just look for now. Tap the dummy.'),
+    after:()=>{if(isTouch())setTimeout(hideActPick,0);return '';}},
+   {id:'grid',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:()=>tMine()&&!active.acted,
+    text:tP('See the colored tiles around him? ORANGE is his BACK. Hits from there do +50% and never miss. YELLOW is his SIDE, +25%. Point at any fighter to see this.',
+            'See the colored tiles around him? ORANGE is his BACK. Hits from there do +50% and never miss. YELLOW is his SIDE, +25%. Tap any fighter to see this.')},
+   {id:'back',must:true,when:()=>tMine()&&active.cls==='Hoplite'&&tBackOpen(),mark:{unit:()=>tFoe('guard')},on:(t,d)=>t==='act'&&tActs(d,'Hoplite')&&d.rel==='back',
+    allowMove:m=>{const g=tFoe('guard');return !!g&&tCheb(m,g)===1&&relSide(m,g)==='back';},
+    allowPlan:p=>{const g=tFoe('guard'),o=unitAt(p.m.i,p.m.j);if(!g||o!==g)return false;return relSide(p.spot||p.from,g)==='back';},
+    text:tP('He is facing away. Hit him in the BACK! Click the orange tile behind him to walk there, then click him.','He is facing away. Hit him in the BACK! Tap him, then Attack. The game walks you to his back.'),
+    nope:tP('That’s not his back! Walk to the orange BACK tile first, then click him.','That’s not his back! Tap the orange BACK tile, then tap him.'),
+    after:()=>'From behind! +50% damage, and it never misses.'},
+   {id:'high',must:true,when:()=>tMine()&&active.cls==='Hunter'&&!active.acted,mark:{unit:()=>{const g=tFoe('guard');return g&&!g.ko?g:tFoe('shield');}},on:(t,d)=>t==='act'&&tActs(d,'Hunter'),
+    allowPlan:()=>true,allowMove:()=>true,
+    text:tP('Archers on high ground shoot 1 tile farther. Bows can’t hit a foe right beside you. Click a foe to shoot.',
+            'Archers on high ground shoot 1 tile farther. Bows can’t hit a foe right beside you. Tap a foe, then Attack.'),
+    nope:tP('Take a shot first! Click a foe.','Take a shot first! Tap a foe, then Attack.')},
+   {id:'endturn',must:true,endOk:true,when:()=>tMine()&&active.acted&&!active.moved&&!busy,mark:{el:'#cmds button[data-act="end"]'},on:t=>t==='endturn'||t==='move',allowMove:()=>true,
+    text:tP('You can still move, or press End Turn (T) when you’re done.','You can still move, or tap End Turn when you’re done.')},
+   {id:'fight',when:tMine,text:'Foes fight back now, but no one falls in training. Beat the dummy and both cultists!'}
+  ]},
+ {name:'Special Moves',goal:'Learn to use MP and special moves. Beat 3 cultists with your whole squad.',
+  done:'You know how to move, attack, flank, and use special moves. The Ember Oath is waiting. If you ever want every detail, the full Guide has it all.',
+  build(){tutMap((i,j)=>{if(tEdge(i,j))return {h:2,t:'stone'};if([[4,4],[9,7],[3,6],[8,10]].some(([a,b])=>a===i&&b===j))return {t:'stone',prop:'pillar'};
+    if(i>=5&&i<=9&&j>=2&&j<=5)return {t:'stone'};return {t:(i+j)%5===0?'dirt':'grass'};},33);},
+  allies:[{cls:'Hoplite',at:[6,8],cap:true},{cls:'Hunter',at:[4,8]},{cls:'Oracle',at:[5,9],passive:'Splash'}],
+  fullMP:true,
+  foes:[{cls:'Hoplite',at:[6,4],tag:'a',hpMul:0.7,dmgMul:0.35},{cls:'Hunter',at:[7,3],tag:'b',hpMul:0.7,dmgMul:0.35},{cls:'Oracle',at:[8,4],tag:'c',hpMul:0.75,dmgMul:0.35}],
+  steps:()=>{const sp=(cls,what)=>({id:'sp_'+cls,must:true,when:()=>tMine()&&active.cls===cls&&!active.acted&&tSpReady(),on:(t,d)=>t==='act'&&tActs(d,cls)&&tIsSpecial(d.att,d.ab),
+      allowPlan:p=>tIsSpecial(active,p.ab),
+      text:()=>(isTouch()?`A foe is in range! Tap a foe, then pick ${tSpName()}, not Attack. `:`A foe is in range! Right click a foe to use ${tSpName()}. `)+what(),
+      nope:()=>isTouch()?`Use your special this time! Tap a foe, then pick ${tSpName()}.`:`Use your special this time! Right click a foe.`});
+   return [
+   {id:'mp',ok:true,must:true,nope:'Read this tip first, then press Got it.',when:tMine,mark:{el:'#cmds .mp'},text:'Special moves cost MP. Fighters get 1 MP back each turn. You start this fight full.'},
+   sp('Hoplite',()=>'Shield Bash (2 MP) hits and shoves them back a tile.'+(active.abil.includes('ward')?' Safety Shield (2 MP) takes hits for a friend. Gold tiles are friends.':'')),
+   sp('Hunter',()=>'Pinning Shot (2 MP) stops the foe from moving next turn.'),
+   sp('Oracle',()=>active.abil.includes('fire')?'Fire (4 MP) burns a 3x3 area, friends too, so aim away from your squad! (Training uses Splash Fire. Your Oracle keeps the passive you picked.)'+(isTouch()?'':' You can right click an empty tile too.'):'Fire (4 MP) hits one foe and keeps it burning for a few turns.'),
+   {id:'win',when:tMine,text:'Use attacks and specials any way you like. Knock out every cultist to win!'}];}}
+];
+// shown in every lesson whenever a ranged move needs a spot to shoot from
+const TUT_AIM={id:'aim',prio:true,repeat:true,when:()=>!!aim&&tMine(),
+  text:tP('Pick where to shoot from. Click a blue tile. Click anywhere else to cancel.','Pick where to shoot from. Tap a blue tile. Tap anywhere else to cancel.')};
+let TUT=null;
+
+// ----- UI: the coach box, glowing rings around buttons, and the lesson cards -----
+(function(){const st=document.createElement('style');st.textContent=`
+#tutCoach{position:fixed;left:50%;transform:translateX(-50%);top:var(--tutTop,96px);z-index:5;width:min(600px,calc(100% - 24px));padding:10px 14px 12px!important;display:grid;gap:6px;
+  background:linear-gradient(180deg,rgba(28,24,48,.95),rgba(14,12,28,.96))!important;animation:tutIn .25s ease-out}
+@keyframes tutIn{from{opacity:0}}
+@media (min-width:1000px) and (min-height:541px){#tutCoach{left:max(16px,env(safe-area-inset-left,0px));transform:none;width:min(340px,26vw)}#tutCoach .tut-head{flex-wrap:wrap}}
+#tutCoach[hidden]{display:none}
+#tutCoach{pointer-events:none}#tutCoach button{pointer-events:auto}
+#tutCoach .tut-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#tutCoach .tut-head .label{color:#f0c84a}
+#tutCoach .tut-skip{padding:4px 8px;font-size:10px}
+#tutCoach p{margin:0;font-size:15px;line-height:1.4;color:var(--ink)}
+#tutCoach .tut-note{color:#f6dc8a;font-weight:bold}
+#tutCoach .tut-acts{display:flex;justify-content:flex-end}
+#tutCoach .tut-acts button{padding:7px 14px;font-size:11px}
+@media (max-height:540px){#tutCoach{left:calc(env(safe-area-inset-left,0px) + 10px);transform:none;width:clamp(190px,27vw,290px);padding:6px 9px 7px!important;gap:3px}
+  #tutCoach .tut-head .label{display:none}#tutCoach .tut-head{justify-content:flex-end}#tutCoach .tut-skip{padding:3px 6px;font-size:9px}
+  #tutCoach p{font-size:12px;line-height:1.3}#tutCoach .tut-acts button{padding:4px 9px;font-size:10px}}
+.tut-ring{position:fixed;z-index:7;pointer-events:none;border:3px solid #f0c84a;box-shadow:0 0 0 2px #3a2508,0 0 14px 2px rgba(240,200,74,.8);animation:tutRing 1s ease-in-out infinite}
+@keyframes tutRing{50%{box-shadow:0 0 0 2px #3a2508,0 0 4px 0 rgba(240,200,74,.3);border-color:#fff3b0}}
+.tut-card{width:min(100%,560px);text-align:center;justify-items:center}
+.tut-card p{margin:0;color:var(--ink);font-size:16px;line-height:1.45}
+.tut-card .tut-dev{font-size:13px;color:var(--ink-dim)}
+.tut-card .res-acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}`;document.head.appendChild(st);
+  const c=document.createElement('div');c.className='win plain';c.id='tutCoach';c.hidden=true;
+  c.innerHTML='<div class="tut-head"><span class="label" id="tutLbl">Training</span><button type="button" class="tut-skip" id="tutSkip">Skip training</button></div><p class="tut-note" id="tutNote" hidden></p><p id="tutText"></p><div class="tut-acts" id="tutActs"><button type="button" class="go" id="tutOk">Got it</button></div>';
+  document.body.appendChild(c);
+  const m=document.createElement('div');m.className='modal';m.id='tutCard';m.hidden=true;
+  m.innerHTML='<div class="win res-panel tut-card" role="dialog" aria-modal="true" aria-label="Training"><div class="eyebrow" id="tutCEye"></div><h1 id="tutCTitle"></h1><p id="tutCBody"></p><p class="tut-dev" id="tutCDev"></p><div class="res-acts" id="tutCActs"></div></div>';
+  document.body.appendChild(m);
+  // the Training button on the Story map, beside Opening
+  const back=$('crBack');if(back){const b=document.createElement('button');b.type='button';b.id='crTrain';b.textContent='Training';back.parentNode.insertBefore(b,back);
+    b.onclick=()=>{if(typeof uiClick==='function')uiClick();startTutorial({});};}
+})();
+function tutCard(eye,title,body,dev,acts){$('tutCEye').textContent=eye;const h=$('tutCTitle');h.dataset.text=title;goldify(h,innerWidth<640?3:4);
+  $('tutCBody').textContent=body;$('tutCDev').textContent=dev||'';$('tutCDev').hidden=!dev;
+  $('tutCActs').innerHTML=acts.map((a,k)=>`<button type="button" data-k="${k}" class="${a.go?'go big':''}">${esc(a.label)}</button>`).join('');
+  $('tutCActs').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(typeof uiClick==='function')uiClick();$('tutCard').hidden=true;acts[+b.dataset.k].fn();};
+  $('tutCoach').hidden=true;$('tutCard').hidden=false;setTimeout(()=>{try{$('tutCActs').querySelector('button').focus();}catch(e){}},60);}
+const tutRings=[];
+function tutRingsFor(sels){const els=[].concat(sels||[]).map(s=>document.querySelector(s)).filter(e=>e&&e.offsetParent!==null);
+  while(tutRings.length<els.length){const r=document.createElement('div');r.className='tut-ring';document.body.appendChild(r);tutRings.push(r);}
+  tutRings.forEach((r,k)=>{const e=els[k];if(!e){r.hidden=true;return;}const b=e.getBoundingClientRect();r.hidden=false;
+    Object.assign(r.style,{left:(b.left-5)+'px',top:(b.top-5)+'px',width:(b.width+10)+'px',height:(b.height+10)+'px'});});}
+function tutNote(t){if(!TUT||!t)return;TUT.note={t,until:performance.now()+3200};TUT.key='';tutRefresh();}
+// which tip to show right now: a priority tip first, then the first unfinished tip that fits the moment
+function tutRefresh(){
+  const box=$('tutCoach');
+  if(!TUT||!TUT.live||screen!=='battle'||over||dlg||!$('tutCard').hidden||!$('results').hidden||paused){box.hidden=true;tutRingsFor(null);if(TUT)TUT.cur=null;return;}
+  const fits=s=>!s.done&&(!s.when||s.when());
+  let s=TUT.steps.find(x=>x.prio&&fits(x))||TUT.steps.find(x=>!x.prio&&fits(x))||null;
+  const note=TUT.note&&performance.now()<TUT.note.until?TUT.note.t:'';
+  // while your own fighter is walking or striking, only a short note may show
+  const quiet=active&&active.team==='ally'&&busy&&!(s&&s.prio);
+  if(quiet&&s)s=null;
+  TUT.cur=s;if(s)s.shown=true;
+  const text=s?tTxt(s.text):'';
+  if(!s&&!note){box.hidden=true;tutRingsFor(null);return;}
+  const key=(s?s.id:'')+'|'+text+'|'+note;
+  if(key!==TUT.key){TUT.key=key;$('tutText').textContent=text;$('tutText').hidden=!text;$('tutNote').textContent=note;$('tutNote').hidden=!note;$('tutActs').hidden=!(s&&s.ok);
+    $('tutLbl').textContent='Training · Lesson '+(TUT.k+1)+' of '+TUT_LESSONS.length;}
+  box.hidden=false;
+  const top=$('bTop').getBoundingClientRect().bottom+8;box.style.setProperty('--tutTop',Math.round(top)+'px');
+  tutRingsFor(s&&s.mark&&s.mark.el);
+}
+// the step that is waiting on the player right now (ignoring the aim helper), for blocking other actions
+function tutStep(){if(!TUT||!TUT.live)return null;return TUT.steps.find(x=>!x.prio&&!x.done&&(!x.when||x.when()))||null;}
+function tutBlocked(kind,arg){const s=tutStep();if(!s||!s.must||!tMine())return false;
+  if(kind==='end'?s.endOk:kind==='plan'?(s.allowPlan&&s.allowPlan(arg)):(s.allowMove&&s.allowMove(arg)))return false;
+  tutNote(tTxt(s.nope)||'Do this step first!');if(typeof sfx==='function')sfx('miss');return true;}
+function tutEvent(type,d){if(!TUT||!TUT.live)return;d=d||{};
+  for(const s of TUT.steps){if(s.done)continue;if(!(s.shown||(!s.when||s.when())))continue;
+    const hit=(s.on&&s.on(type,d))||(s.ok&&(type==='act'||type==='move'));
+    if(hit&&!s.repeat){s.done=true;if(s.after)tutNote(s.after(type,d));}}
+  tutRefresh();}
+setInterval(()=>{if(TUT)tutRefresh();},200);
+$('tutOk').onclick=e=>{e.stopPropagation();if(typeof uiClick==='function')uiClick();const s=TUT&&TUT.cur;if(s&&!s.repeat){s.done=true;if(s.after)tutNote(s.after('ok',{}));}tutRefresh();};
+$('tutSkip').onclick=e=>{e.stopPropagation();if(typeof uiClick==='function')uiClick();tutAskSkip(()=>{$('tutCard').hidden=true;tutRefresh();});};
+function tutAskSkip(back){tutCard('Training','Skip training?','You can play it again any time from the Training button on the Story map.','',
+  [{label:'Keep training',go:true,fn:back},{label:'Skip',fn:()=>tutExit(true)}]);}
+
+// ----- lesson flow -----
+function startTutorial(opts){if(!team)return;opts=opts||{};
+  TUT={k:0,first:!!opts.first,prevMission:mission,prevPicks:battlePicks,live:false,steps:[],note:null,key:'',cur:null};tutLesson(0);}
+function tutLesson(k){TUT.k=k;TUT.L=TUT_LESSONS[k];TUT.live=false;TUT.key='';
+  mission={no:0,name:TUT.L.name,size:TUT.L.allies.length,lv:1,foes:TUT.L.foes.map(f=>f.cls),tut:true};
+  endBattleTimers();zoomReset();hideActPick();$('results').hidden=true;$('cmdWin').hidden=true;$('infoWin').hidden=true;$('prompt').hidden=true;$('banner').classList.add('off');
+  show('battle');initUnits();units.forEach(faceNearest);active=null;over=true;pmove=pmoveKeys=pattack=null;hoverPlan=hoverSpecial=hoverPath=null;infoPin=null;hover=null;
+  $('bEyebrow').textContent='Training · Lesson '+(k+1)+' of '+TUT_LESSONS.length;const h=$('bTitle');h.dataset.text=TUT.L.name;goldify(h);$('roundLabel').textContent='';$('order').innerHTML='';
+  const dev=k===0?(isTouch()?'Playing on a phone or tablet? Just tap. Tips will show tap controls.':'Playing on PC? Use your mouse. Left click to move and attack, right click for special moves.'):'';
+  tutCard('Training · Lesson '+(k+1)+' of '+TUT_LESSONS.length,TUT.L.name,TUT.L.goal,dev,[{label:'Start',go:true,fn:()=>startBattle()},{label:'Skip training',fn:()=>tutAskSkip(()=>tutLesson(k))}]);}
+function tutInitUnits(){const L=TUT.L;units.length=0;L.build();const used=new Set(team.members.map(m=>m.name));let k=0;
+  for(const a of L.allies){const m=team.members.find(x=>x.cls===a.cls)||{cls:a.cls,passive:PASSIVES[a.cls][0].id};const name=m.name||rollName(a.cls,used);used.add(name);
+    const u=makeUnit({...m,src:undefined,name,lv:1,passive:a.passive||m.passive||PASSIVES[a.cls][0].id,team:'ally',captain:!!a.cap,i:a.at[0],j:a.at[1]},k++);if(L.fullMP)u.mp=u.maxmp;units.push(u);}
+  for(const f of L.foes){const name=f.name||rollName(f.cls,used);used.add(name);
+    const u=makeUnit({cls:f.cls,name,passive:PASSIVES[f.cls][0].id,lv:1,hpMul:f.hpMul,dmgMul:f.dmgMul,team:'foe',i:f.at[0],j:f.at[1]},k++);
+    if(f.hp){u.hp=u.maxhp=f.hp;}u.dummy=!!f.dummy;u.tag=f.tag;if(f.dir){u.dir=f.dir.slice();u.fixedDir=true;}units.push(u);}}
+function tutLessonOver(won){TUT.live=false;tutRefresh();const k=TUT.k,last=k===TUT_LESSONS.length-1;
+  if(!won){tutCard('Training · Lesson '+(k+1),'Try again','That one got away. Give it another go!','',[{label:'Retry',go:true,fn:()=>startBattle()},{label:'Skip training',fn:()=>tutExit(true)}]);return;}
+  if(last){tutCard('Training complete',"You're ready!",TUT.L.done,'',[{label:TUT.first?'Begin the Story':'Back to the Story',go:true,fn:()=>tutExit(false)},{label:'Replay lesson',fn:()=>tutLesson(k)}]);return;}
+  tutCard('Lesson '+(k+1)+' of '+TUT_LESSONS.length+' complete','Well done!',TUT.L.done,'',[{label:'Next lesson',go:true,fn:()=>tutLesson(k+1)},{label:'Replay lesson',fn:()=>tutLesson(k)}]);}
+function tutClose(){if(!TUT)return null;const T0=TUT;TUT=null;$('tutCoach').hidden=true;$('tutCard').hidden=true;tutRingsFor(null);endBattleTimers();hideActPick();
+  mission=T0.prevMission;battlePicks=T0.prevPicks;active=null;units.length=0;
+  if(team&&!team.tutDone){team.tutDone=true;saveSlots();}return T0;}
+function tutExit(){tutClose();openCareer();}
+
+// ----- hooks into the battle engine (each one does nothing outside training) -----
+const _tInitUnits=initUnits;initUnits=function(){if(TUT)return tutInitUnits();return _tInitUnits();};
+const _tStartBattle=startBattle;startBattle=function(){
+  if(TUT){$('tutCard').hidden=true;TUT.steps=[TUT_AIM,...TUT.L.steps()].map(s=>({...s,done:false,shown:false}));TUT.note=null;TUT.key='';TUT.koSeen=false;TUT.lastInfo=null;TUT.live=true;}
+  _tStartBattle();if(TUT)$('bEyebrow').textContent='Training · Lesson '+(TUT.k+1)+' of '+TUT_LESSONS.length;};
+const _tStartTurn=startTurn;startTurn=function(){_tStartTurn();if(TUT)tutEvent('turn');};
+const _tFoeTurn=foeTurn;foeTurn=function(){if(TUT&&active&&active.dummy){popup(active,'...','#c8c0d4');later(endTurn,900);return;}return _tFoeTurn();};
+const _tDoMove=doMove;doMove=function(m){const ok=TUT&&m&&interactive()&&pmoveKeys&&pmoveKeys.has(m.i+','+m.j);if(ok&&tutBlocked('move',m)){hideActPick();return;}_tDoMove(m);if(ok)tutEvent('move');};
+const _tExec=execPlan;execPlan=function(p,picked){if(TUT&&p&&interactive()&&tutBlocked('plan',p)){hideActPick();return;}return _tExec(p,picked);};
+// dummies that hold their facing, so a back hit can be practiced
+const _tFaceT=faceToward;faceToward=function(u,t){if(u&&u.fixedDir)return;return _tFaceT(u,t);};
+const _tFaceN=faceNearest;faceNearest=function(u){if(u&&u.fixedDir)return;return _tFaceN(u);};
+const _tPerform=perform;perform=function(att,ab,m,done){let d=null;
+  if(TUT&&att.team==='ally'){const o=unitAt(m.i,m.j);d={att,ab:{...ab,id:tAbId(ab)},rel:o&&o.team!==att.team&&ab.kind==='phys'?relSide({i:att.i,j:att.j},o):null};}
+  return _tPerform(att,ab,m,(...a)=>{if(d&&TUT){if(ab.step){const o=unitAt(m.i,m.j);if(o)d.rel='back';}tutEvent('act',d);}return done(...a);});};
+// training dummies never dodge; in training nobody on your side can fall
+const _tCalc=calc;calc=function(att,from,def,ab){const r=_tCalc(att,from,def,ab);if(TUT&&def&&def.dummy&&r&&r.hit!=null)r.hit=100;return r;};
+const _tDeal=dealDamage;dealDamage=function(o,dmg,col){
+  if(TUT){const tgt=o.ward&&!o.ward.ko&&o.ward!==o?o.ward:o;const amt=tgt===o?dmg:Math.max(1,Math.round(dmg*WARD_TAKE));
+    if(tgt.team==='ally'&&amt>=tgt.hp){if(tgt===o&&tgt.hp>1)dmg=tgt.hp-1;else{tgt.fx.flash=performance.now();popup(tgt,'SAFE','#9ef0ff');return tgt;}}}
+  const r=_tDeal(o,dmg,col);
+  if(TUT&&r&&r.team==='foe'&&r.ko&&!TUT.koSeen){TUT.koSeen=true;if(living('foe').length)tutNote('Knocked out! Beat every foe to win.');}
+  return r;};
+const _tRenderInfo=renderInfo;renderInfo=function(){_tRenderInfo();if(!TUT||!TUT.live)return;const u=infoPin||(hover&&unitAt(hover.i,hover.j))||null;
+  if(u!==TUT.lastInfo){TUT.lastInfo=u;if(u&&!$('infoWin').hidden)tutEvent('info',{u});}};
+const _tShowResults=showResults;showResults=function(won){if(TUT)return tutLessonOver(won);return _tShowResults(won);};
+const _tSrvStart=srvStartBattle;srvStartBattle=function(){if(TUT)return null;return _tSrvStart.apply(this,arguments);};
+const _tWant=wantTrack;wantTrack=function(){if(TUT&&screen==='battle'&&!INTRO)return TRACKS.march;return _tWant();};
+const _tZoom=zoomStep;zoomStep=function(d){const z0=zoomI;_tZoom(d);if(TUT&&zoomI!==z0)tutEvent('zoom',{d});};
+for(const id of ['rotL','rotR'])$(id).addEventListener('click',()=>{if(TUT)tutEvent('rot');});
+cv.addEventListener('wheel',()=>{if(TUT)setTimeout(()=>tutEvent('rot'),250);},{passive:true});
+window.addEventListener('keydown',e=>{if(!TUT||screen!=='battle')return;const k=e.key.toLowerCase();
+  if(k==='q'||k==='e')setTimeout(()=>tutEvent('rot'),0);else if(k==='t'&&interactive()){if(tutBlocked('end')){e.stopImmediatePropagation();e.preventDefault();return;}tutEvent('endturn');}},true);
+document.addEventListener('click',e=>{if(TUT&&e.target.closest&&e.target.closest('#cmds button[data-act="end"]')&&interactive()){if(tutBlocked('end')){e.stopPropagation();e.preventDefault();return;}tutEvent('endturn');}},true);
+// leaving a lesson from the pause menu counts as skipping training
+const _tOpenMenu=openMenu;openMenu=function(){if(TUT)tutClose();return _tOpenMenu.apply(this,arguments);};
+// a brand-new warband meets training right after the story opening, before Story battle 1
+const _tOpenCareer=openCareer;openCareer=function(){
+  if(!TUT&&team&&!team.tutDone&&team.introSeen&&careerLv()===1&&!window.__DEBUG&&!window.__AUTOPLAY){startTutorial({first:true});return;}
+  return _tOpenCareer.apply(this,arguments);};
+// a glowing outline and a bouncing arrow on the tile or fighter a tip points at
+const _tDraw=drawBattle;drawBattle=function(now){_tDraw(now);
+  const mk=TUT&&TUT.live&&TUT.cur&&!over&&TUT.cur.mark;if(!mk||(!mk.tile&&!mk.unit))return;
+  let i,j,isU=false;if(mk.tile){[i,j]=mk.tile;if(active&&active.i===i&&active.j===j)return;}else{const u=mk.unit();if(!u||u.ko)return;i=u.i;j=u.j;isU=true;}
+  const t=tileAt(i,j);if(!t)return;const h=t.h;const pts=[proj(i,j,h),proj(i+1,j,h),proj(i+1,j+1,h),proj(i,j+1,h)];
+  const a=0.55+0.45*Math.sin(now/180);ctx.save();ctx.globalAlpha=a;ctx.strokeStyle='#fff3b0';ctx.lineWidth=2;ctx.beginPath();
+  pts.forEach((p,k)=>k?ctx.lineTo(p[0]+.5,p[1]+.5):ctx.moveTo(p[0]+.5,p[1]+.5));ctx.closePath();ctx.stroke();ctx.restore();
+  const c=proj(i+.5,j+.5,h),bob=Math.round(Math.abs(Math.sin(now/260))*5);drawArrow(c[0],c[1]-(isU?44:10)-bob);};
+// test page only: a button to start training from any menu
+if(window.__TUT_TEST){const b=document.createElement('button');b.type='button';b.textContent='Test Training';b.className='go';
+  Object.assign(b.style,{position:'fixed',left:'50%',bottom:'10px',transform:'translateX(-50%)',zIndex:40,padding:'8px 14px',fontSize:'11px'});
+  b.onclick=()=>{if(!team){if(window.tsNote)window.tsNote('Training test','Make a warband first, then press this again.');return;}startTutorial({first:false});};
+  document.body.appendChild(b);setInterval(()=>{b.hidden=screen==='battle'||screen==='title'||!!GATE||INTRO;},300);
+  window.__tutDbg={screenOf(i,j){const m=tileAt(i,j);const p=proj(i+.5,j+.5,m.h);const r=cv.getBoundingClientRect();return [r.left+p[0]*r.width/cv.width,r.top+p[1]*r.height/cv.height];},
+    state(){return {screen,over,busy,lesson:TUT&&TUT.k,live:TUT&&TUT.live,step:TUT&&TUT.cur&&TUT.cur.id,active:active&&{name:active.name,cls:active.cls,team:active.team,i:active.i,j:active.j,moved:active.moved,acted:active.acted,mp:active.mp},
+      aim:aim?[...aim.keys]:null,units:units.map(u=>({cls:u.cls,team:u.team,i:u.i,j:u.j,hp:u.hp,ko:u.ko,tag:u.tag}))};},
+    open:()=>openCareer(),team:()=>team};}
+// ===================== end of TRAINING =====================
+
 if(window.__DEBUG&&!window.__gateTest)GATE=false;
 sbReady.then(u=>{const n=document.querySelector('#scr-title .savenote');if(u&&n&&GATE)n.textContent='Signed in as @'+(xHandle(u)||'player')+'.';});
 if(window.__DEBUG)window.__dbg={playIntro:()=>playIntro(team,()=>openCareer()),playStory(no,n){const M=MISSIONS.find(x=>x.no===no);mission=M;const k=team.members.map((_,i)=>i);battlePicks=k.slice(0,n||M.size);show('battle');startBattle();},get slots(){return slots;},get team(){return team;},get mission(){return mission;},set mission(v){mission=v;},showResults,startBattle,openCareer,openOutpost,hireFighter,dismissMember,srvOn,get srvChain(){return srvChain;},memberUnit,openMenu,openProfile,openBoard,storyBest,get profile(){return profile;},GUEST_PAL,rollName,randomTeam,NAMES,TEAM_NAMES,get aim(){return aim;},execPlan,DIALOG,openRecruit,planFoe,validTarget,ABIL,paintSprite,setAllyColor,get musicVol(){return music.volume;},get track(){return music.src.split('/').pop()+(music.paused?' (paused)':' (playing)');},get vols(){return [VOL,VOL_GAME,VOL_MENU];},planFor,reach,ABIL,PRIMARY,planFoe,refreshPlayer,get hoverPlan(){return hoverPlan;},get curCursor(){return curCursor;},get units(){return units;},get map(){return map;},get active(){return active;},get planCache(){return planCache;},get pmoveKeys(){return pmoveKeys;},get busy(){return busy;},proj,tileAt,cv,
