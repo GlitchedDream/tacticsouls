@@ -2515,7 +2515,7 @@ const SKD={easy:{lv:-1,hp:.85,dmg:.85,boss:false,xp:.75,label:'Easy',desc:'Rival
 let skSel=[],skDiff='normal',skHover=-1;try{const d=localStorage.getItem('tacticsouls.skDiff');if(SKD[d])skDiff=d;}catch(e){}
 const SK_POS=[[220,240],[170,163],[270,163],[124,212],[316,212],[82,232],[358,232],[184,148],[256,148]];
 let skState=[];
-function openSkirmish(){if(storyBest()<UNLOCK_AT.mBattle)return;const c=capIdx(team),order=[c,...team.members.map((_,k)=>k).filter(k=>k!==c)];
+function openSkirmish(){if(teamBest()<UNLOCK_AT.mBattle)return;const c=capIdx(team),order=[c,...team.members.map((_,k)=>k).filter(k=>k!==c)];
   skSel=lineupOf(team).slice(0,Math.min(5,team.members.length));
   skState=team.members.map(()=>({dx:0,tx:0,flip:false,hop:0,next:performance.now()+500+Math.random()*2000}));
   renderSkirmish();show('skirmish');}
@@ -4411,9 +4411,10 @@ function renderBoard(){const L=rankBoard(boardEntries());boardTop=L.slice(0,5);c
 $('lbBack').onclick=()=>openMenu();
 $('mBoard').onclick=()=>openBoard();
 // ----- PVP and Market: open once the Story is finished -----
-// Battle opens after mission 20, the Market after 40, PVP after 60 (furthest warband counts)
+// Battle opens after mission 20, the Market after 40, PVP after 60. Each warband unlocks them with its own Story progress, like the Outpost.
 const UNLOCK_AT={mBattle:20,mMarket:40,mPvp:60};
-function syncMenuLocks(){const best=storyBest();
+function teamBest(){return team?careerLv()-1:0;}
+function syncMenuLocks(){const best=teamBest();
   $('mBattle').hidden=best<UNLOCK_AT.mBattle;
   for(const[id,sub,txt]of[['mPvp','mPvpSub','Fight warlords in the Pit. Records are public.'],['mMarket','mMarketSub','Buy, sell and trade warriors.']]){const b=$(id),open=best>=UNLOCK_AT[id];
     b.hidden=!open;b.disabled=!open;b.classList.toggle('go',open);b.classList.toggle('soon',!open);b.classList.remove('locked');b.querySelector('.soonchip').textContent='SOON';b.querySelector('.soonchip').hidden=!open||id!=='mPvp';$(sub).textContent=txt;}
@@ -4560,7 +4561,7 @@ let pvSel=[],pvState=[],pvHover=-1,pvMine=null,pvPage=0;try{pvMine=JSON.parse((G
 function savePvp(){try{if(pvMine)GUEST||localStorage.setItem(PVP_KEY,JSON.stringify(pvMine));else GUEST||localStorage.removeItem(PVP_KEY);}catch(e){}cloudSoon();}
 const PV_POS=[[96,222],[344,222],[60,236],[380,236],[26,250],[414,250],[128,252],[312,252],[160,262]];
 function pvOrder(){const f=frontIdx(team);return [f,...team.members.map((_,k)=>k).filter(k=>k!==f)];}
-function openPvp(){if(storyBest()<UNLOCK_AT.mPvp||!team)return;pvSel=lineupOf(team).slice(0,Math.min(5,team.members.length));pvPage=0;
+function openPvp(){if(teamBest()<UNLOCK_AT.mPvp||!team)return;pvSel=lineupOf(team).slice(0,Math.min(5,team.members.length));pvPage=0;
   pvState=team.members.map(()=>({flip:false,hop:0,next:performance.now()+600+Math.random()*2400}));show('pvp');renderPvp();if(typeof uiClick==='function')uiClick();}
 function pvListings(){const L=window.__DEBUG&&window.__pvpMock?window.__pvpMock.slice():[];if(pvMine)L.unshift({...pvMine,mine:true});return L;}
 const pipsHtml=n=>`<span class="pips">${'<i></i>'.repeat(n)}<em></em>${'<i class="o"></i>'.repeat(n)}</span>`;
@@ -4667,7 +4668,7 @@ function mkArt(c,x,S,now){c.width=S;c.height=S;const g=c.getContext('2d');g.imag
   g.drawImage(sp,0,0,22,32,Math.round(S/2-11*k),Math.round(S*.87-31*k),22*k,32*k);
   if(x.shiny){g.fillStyle='#fff3b0';const p=[[4,5],[S-6,8],[6,S-12]];p.forEach(([a,b])=>{g.fillRect(a,b-1,1,3);g.fillRect(a-1,b,3,1);});}}
 function pruneMk(){if(srvOn())return;const n=mkMine.length;mkMine=mkMine.filter(x=>{if(x.member)return true;const t=slots.find(s=>s&&s.name===x.team);return !!(t&&t.members.some(m=>m.name===x.name));});if(mkMine.length!==n)saveMk();}
-function openMarket(){pruneMk();if(storyBest()<UNLOCK_AT.mMarket||!team)return;mkPage=0;show('market');renderMarket();if(typeof uiClick==='function')uiClick();if(srvOn())mkLoad();}
+function openMarket(){pruneMk();if(teamBest()<UNLOCK_AT.mMarket||!team)return;mkPage=0;show('market');renderMarket();if(typeof uiClick==='function')uiClick();if(srvOn())mkLoad();}
 // the bazaar from the server, with news of sales and bids since the last visit
 function mkLoad(){srvChain=srvChain.then(()=>rpc('ts_market')).then(m=>{mkSrv={listings:(m.listings||[]).map(x=>({...x,seller:x.seller||{name:'Warlord',w:0,l:0}}))};
     const N=(m.news||[]).map(n=>n.kind==='sold'?`${n.name} sold for ${fmtOb(n.amount)} Obols.`:n.kind==='accepted'?`Your bid on ${n.name} was accepted. They have joined your warband.`:n.kind==='declined'?`Your bid on ${n.name} was declined. ${fmtOb(n.amount)} Obols returned.`:`Bidding on ${n.name} has ended. ${fmtOb(n.amount)} Obols returned.`);
